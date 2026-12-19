@@ -1,0 +1,132 @@
+name: Complete CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  JAVA_VERSION: "21"
+  IMAGE_NAME: ${{ secrets.DOCKERHUB_USERNAME }}/battleship-game
+
+jobs:
+  pipeline:
+    name: Build, Test, Analyze, Dockerize and Publish
+    runs-on: ubuntu-latest
+
+    # Todos os passos correm sequencialmente; se um falhar, os seguintes não são executados.
+    steps:
+      # 1. Checkout do código
+      - name: 1 - Checkout do código
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # necessário para a análise do SonarQube Cloud
+
+      - name: Configurar JDK e cache do Maven
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+
+      # 2. Verificar dependências
+      - name: 2 - Verificar dependências
+        run: mvn -B dependency:resolve dependency:resolve-plugins
+
+      # 3. Compilar o projeto
+      - name: 3 - Compilar o projeto
+        run: mvn -B clean compile
+
+      # 4. Testes unitários
+      - name: 4 - Executar testes unitários
+        run: mvn -B test
+
+      # 5. Quality Gate no SonarQube Cloud
+      - name: Cache de pacotes do SonarQube Cloud
+        uses: actions/cache@v4
+        with:
+          path: ~/.sonar/cache
+          key: ${{ runner.os }}-sonar
+          restore-keys: ${{ runner.os }}-sonar
+
+      - name: 5 - Análise SonarQube Cloud (Quality Gate)
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: >
+          mvn -B org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
+          -Dsonar.host.url=https://sonarcloud.io
+          -Dsonar.organization=lei105514
+          -Dsonar.projectKey=LEI105514_Battleship2
+          -Dsonar.qualitygate.wait=true
+          -Dsonar.qualitygate.timeout=300
+
+      # Gera o jar que o Dockerfile copia (target/BattleshipGamePlayer-2.0.jar)
+      - name: Empacotar o projeto (jar)
+        run: mvn -B package -DskipTests
+
+      # 6. Construir a imagem Docker
+      - name: Configurar Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Gerar metadados da imagem Docker
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest
+            type=sha,format=short
+
+      - name: 6 - Construir imagem Docker
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # 7. Publicar a imagem no Docker Hub
+      - name: Login no Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: 7 - Publicar imagem no Docker Hub
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+
+      # 8. Atualizar a documentação no GitHub Pages (site servido de main, pasta docs)
+      - name: Gerar documentação (Javadoc)
+        run: mvn -B javadoc:javadoc -Ddoclint=none
+
+      - name: 8 - Atualizar o javadoc em docs/apidocs (GitHub Pages)
+        run: |
+          test -d target/reports/apidocs
+          rm -rf docs/apidocs
+          mkdir -p docs
+          cp -r target/reports/apidocs docs/apidocs
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/apidocs
+          if git diff --cached --quiet; then
+            echo "Sem alterações no javadoc."
+          else
+            git commit -m "Atualizar javadoc em docs/apidocs"
+            git push
+          fi
