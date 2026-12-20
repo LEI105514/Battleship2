@@ -4,9 +4,12 @@ on:
   push:
     branches:
       - main
+      - 99917-ficha6-ci
+  pull_request:
+    branches: [main]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ci-cd-${{ github.ref }}
@@ -14,12 +17,12 @@ concurrency:
 
 env:
   JAVA_VERSION: "21"
-  IMAGE_NAME: ${{ secrets.DOCKERHUB_USERNAME }}/battleship-game
 
 jobs:
   pipeline:
     name: Build, Test, Analyze, Dockerize and Publish
     runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == '99917-ficha6-ci')
 
     # Todos os passos correm sequencialmente; se um falhar, os seguintes não são executados.
     steps:
@@ -28,6 +31,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0 # necessário para a análise do SonarQube Cloud
+          persist-credentials: false
 
       - name: Configurar JDK e cache do Maven
         uses: actions/setup-java@v4
@@ -48,8 +52,10 @@ jobs:
       - name: 4 - Executar testes unitários
         run: mvn -B test
 
-      # 5. Quality Gate no SonarQube Cloud
+      # 5. Quality Gate no SonarQube Cloud: main e PR da branch individual.
+      # O push de validação da branch não analisa um ramo isolado no Sonar.
       - name: Cache de pacotes do SonarQube Cloud
+        if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
         uses: actions/cache@v4
         with:
           path: ~/.sonar/cache
@@ -57,10 +63,11 @@ jobs:
           restore-keys: ${{ runner.os }}-sonar
 
       - name: 5 - Análise SonarQube Cloud (Quality Gate)
+        if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: >
-          mvn -B org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
+          mvn -B org.sonarsource.scanner.maven:sonar-maven-plugin:5.9.0.7382:sonar
           -Dsonar.host.url=https://sonarcloud.io
           -Dsonar.organization=lei105514
           -Dsonar.projectKey=LEI105514_Battleship2
@@ -71,62 +78,80 @@ jobs:
       - name: Empacotar o projeto (jar)
         run: mvn -B package -DskipTests
 
-      # 6. Construir a imagem Docker
-      - name: Configurar Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Gerar metadados da imagem Docker
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.IMAGE_NAME }}
-          tags: |
-            type=raw,value=latest
-            type=sha,format=short
-
+      # 6. Construir e testar a imagem que poderá ser publicada.
       - name: 6 - Construir imagem Docker
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: false
-          load: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+        run: docker build --tag battleship-game:ci .
 
-      # 7. Publicar a imagem no Docker Hub
+      - name: Verificar o arranque HTTP do contentor
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=$(docker run --detach --publish 127.0.0.1::8080 battleship-game:ci)
+          trap 'docker rm --force "$container" >/dev/null' EXIT
+          address=$(docker port "$container" 8080/tcp)
+          for attempt in {1..30}; do
+            code=$(curl --silent --max-time 2 --output /dev/null --write-out '%{http_code}' "http://$address/" || true)
+            # O servidor REST pode devolver 404 em /; o teste verifica que arrancou.
+            if [[ "$code" =~ ^[234][0-9][0-9]$ ]]; then
+              echo "O servidor respondeu com HTTP $code."
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs "$container"
+          exit 1
+
+      # 7. A branch individual e os PRs nunca publicam a imagem do grupo.
       - name: Login no Docker Hub
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: 7 - Publicar imagem no Docker Hub
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-
-      # 8. Atualizar a documentação no GitHub Pages (site servido de main, pasta docs)
-      - name: Gerar documentação (Javadoc)
-        run: mvn -B javadoc:javadoc -Ddoclint=none
-
-      - name: 8 - Atualizar o javadoc em docs/apidocs (GitHub Pages)
+      - name: 7 - Publicar a imagem validada no Docker Hub
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
-          test -d target/reports/apidocs
-          rm -rf docs/apidocs
-          mkdir -p docs
-          cp -r target/reports/apidocs docs/apidocs
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/apidocs
-          if git diff --cached --quiet; then
-            echo "Sem alterações no javadoc."
-          else
-            git commit -m "Atualizar javadoc em docs/apidocs"
-            git push
-          fi
+          test -n "$DOCKERHUB_USERNAME"
+          image="$DOCKERHUB_USERNAME/battleship-game"
+          short_sha="${GITHUB_SHA:0:7}"
+          docker tag battleship-game:ci "$image:sha-$short_sha"
+          docker tag battleship-game:ci "$image:latest"
+          docker push "$image:sha-$short_sha"
+          docker push "$image:latest"
+
+      # 8. Preparar o site com o index existente e o Javadoc atualizado.
+      - name: Gerar e validar a documentação (Javadoc)
+        run: |
+          mvn -B org.apache.maven.plugins:maven-javadoc-plugin:3.12.0:javadoc -Ddoclint=none
+          test -s target/reports/apidocs/index.html
+          test -s docs/index.html
+          mkdir -p target/pages/apidocs
+          rsync -a --exclude='/apidocs/' docs/ target/pages/
+          cp -a target/reports/apidocs/. target/pages/apidocs/
+          test -s target/pages/index.html
+          test -s target/pages/apidocs/index.html
+
+      - name: Enviar documentação para o GitHub Pages
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: target/pages
+
+  deploy-pages:
+    name: 8 - Atualizar documentação no GitHub Pages
+    needs: pipeline
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publicar documentação no GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
