@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  checks: read
 
 concurrency:
   group: ci-cd-${{ github.ref }}
@@ -32,6 +33,7 @@ jobs:
         with:
           fetch-depth: 0 # necessário para a análise do SonarQube Cloud
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Configurar JDK e cache do Maven
         uses: actions/setup-java@v4
@@ -52,27 +54,16 @@ jobs:
       - name: 4 - Executar testes unitários
         run: mvn -B test
 
-      # 5. Quality Gate no SonarQube Cloud: main e PR da branch individual.
-      # O push de validação da branch não analisa um ramo isolado no Sonar.
-      - name: Cache de pacotes do SonarQube Cloud
+      # 5. A análise automática publica o Quality Gate no Check Runs do GitHub.
+      # Verifica a decisão oficial para este commit, sem lançar um scanner concorrente.
+      - name: 5 - Validar Quality Gate do SonarQube Cloud
         if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
-        uses: actions/cache@v4
-        with:
-          path: ~/.sonar/cache
-          key: ${{ runner.os }}-sonar
-          restore-keys: ${{ runner.os }}-sonar
-
-      - name: 5 - Análise SonarQube Cloud (Quality Gate)
-        if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
+        timeout-minutes: 6
         env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-        run: >
-          mvn -B org.sonarsource.scanner.maven:sonar-maven-plugin:5.9.0.7382:sonar
-          -Dsonar.host.url=https://sonarcloud.io
-          -Dsonar.organization=lei105514
-          -Dsonar.projectKey=LEI105514_Battleship2
-          -Dsonar.qualitygate.wait=true
-          -Dsonar.qualitygate.timeout=300
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 .github/scripts/verify_sonar_quality_gate.py
 
       # Gera o jar que o Dockerfile copia (target/BattleshipGamePlayer-2.0.jar)
       - name: Empacotar o projeto (jar)

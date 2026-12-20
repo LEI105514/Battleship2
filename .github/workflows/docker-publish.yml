@@ -5,6 +5,9 @@ on:
   # após o Quality Gate. Este workflow mantém a execução manual da Parte D.
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
