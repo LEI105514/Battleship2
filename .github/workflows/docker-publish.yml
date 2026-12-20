@@ -1,9 +1,12 @@
 name: Build and publish Docker image
 
 on:
-  push:
-    branches: [ main, master ]
+  # A publicação automática em main é feita pelo completeWorkflow.yaml,
+  # após o Quality Gate. Este workflow mantém a execução manual da Parte D.
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build-and-push:

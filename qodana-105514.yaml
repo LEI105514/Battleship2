@@ -2,8 +2,23 @@
 version: "1.0"
 linter: jetbrains/qodana-jvm-community:2026.2
 projectJDK: "21"
+bootstrap: |
+  # The runner has the Maven JDK, not a local IntelliJ SDK called openjdk-25.
+  if [ -f .idea/misc.xml ]; then
+    sed -i '/<component name="ProjectRootManager" /d' .idea/misc.xml
+  fi
 profile:
-  path: .qodana/profiles/profile-105514.yaml
+  base:
+    name: empty
+  inspections:
+    - inspection: MethodCount
+      enabled: true
+      options:
+        m_limit: 15
+    - inspection: ClassComplexity
+      enabled: true
+      options:
+        m_limit: 47
 exclude:
   - paths:
       - "checkstyle-105514.xml"

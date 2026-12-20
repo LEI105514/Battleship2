@@ -16,12 +16,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Run Checkstyle
-        uses: reviewdog/action-checkstyle@v1
+        uses: dbelyaev/action-checkstyle@v4.4.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          reporter: github-pr-check
+          reporter: ${{ github.event_name == 'pull_request' && 'github-pr-check' || 'github-check' }}
           checkstyle_config: checkstyle-105514.xml
           level: error
-          fail_on_error: true
+          filter_mode: nofilter
+          fail_level: error

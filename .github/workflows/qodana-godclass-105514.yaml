@@ -14,16 +14,57 @@ permissions:
 jobs:
   qodana:
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
 
-      - uses: JetBrains/qodana-action@v2026.2
+      - name: Compare with the pre-Ficha 6 class findings
         env:
-          QODANA_TOKEN: ${{ secrets.QODANA_TOKEN }}
+          BASELINE_COMMIT: cc5f8cfad2cd4af9e1a0627d063ec0dbad1cc341
+        run: |
+          set -euo pipefail
+          baseline_src="$RUNNER_TEMP/godclass-baseline-src"
+          baseline_out="$RUNNER_TEMP/godclass-baseline-results"
+          mkdir -p "$baseline_src" "$baseline_out"
+          git merge-base --is-ancestor "$BASELINE_COMMIT" HEAD
+          git archive "$BASELINE_COMMIT" | tar -x -C "$baseline_src"
+          # Same inspections and JDK on both snapshots. The reference scan only
+          # records existing findings; enforcement is in the next step.
+          sed '/^failureConditions:/,$d' qodana-105514.yaml > "$baseline_src/qodana.yaml"
+          sed -i '/<component name="ProjectRootManager" /d' "$baseline_src/.idea/misc.xml"
+          docker run --rm \
+            -v "$baseline_src:/data/project" \
+            -v "$baseline_out:/data/results" \
+            jetbrains/qodana-jvm-community:2026.2
+          test -s "$baseline_out/qodana.sarif.json"
+          cp "$baseline_out/qodana.sarif.json" .qodana/godclass-reference.sarif.json
+
+      - name: Enforce the God Class gate on the exact commit
+        run: |
+          set -euo pipefail
+          head_src="$RUNNER_TEMP/godclass-head-src"
+          head_out="$RUNNER_TEMP/godclass-head-results"
+          mkdir -p "$head_src" "$head_out"
+          git archive HEAD | tar -x -C "$head_src"
+          cp qodana-105514.yaml "$head_src/qodana.yaml"
+          cp .qodana/godclass-reference.sarif.json "$head_src/.qodana/godclass-reference.sarif.json"
+          sed -i '/<component name="ProjectRootManager" /d' "$head_src/.idea/misc.xml"
+          docker run --rm \
+            -v "$head_src:/data/project" \
+            -v "$head_out:/data/results" \
+            jetbrains/qodana-jvm-community:2026.2 \
+            --baseline .qodana/godclass-reference.sarif.json
+          test -s "$head_out/qodana.sarif.json"
+
+      - name: Upload the Qodana class reports
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          args: --config qodana-105514.yaml
-          use-annotations: true
-          post-pr-comment: true
+          name: qodana-god-class-reports
+          path: |
+            ${{ runner.temp }}/godclass-baseline-results/qodana.sarif.json
+            ${{ runner.temp }}/godclass-head-results/qodana.sarif.json
+          if-no-files-found: warn

@@ -48,103 +48,100 @@ public class Tasks {
 		long gameId = -1;
 		menuHelp();
 
-		System.out.print("> ");
 		Scanner in = new Scanner(System.in);
-		String command = in.next();
-		while (!command.equals(DESISTIR)) {
+		for (String command = readCommand(in); !command.equals(DESISTIR); command = readCommand(in)) {
 
 			switch (command) {
 				case GERAFROTA:
-					if (game != null)
-						database.finishGame(gameId, game.getAlienMoves().size(), MoveDatabase.RESULT_QUIT);
-					myFleet = Fleet.createRandom();
-					game = new Game(myFleet);
-					gameId = database.startGame();
-					game.printMyBoard(false, true);
-					break;
 				case LEFROTA:
-					if (game != null)
-						database.finishGame(gameId, game.getAlienMoves().size(), MoveDatabase.RESULT_QUIT);
-					myFleet = buildFleet(in);
+					finishAbandonedGame(game, database, gameId);
+					myFleet = command.equals(GERAFROTA) ? Fleet.createRandom() : buildFleet(in);
 					game = new Game(myFleet);
 					gameId = database.startGame();
 					game.printMyBoard(false, true);
 					break;
-				case STATUS:
-					if (myFleet != null)
-						myFleet.printStatus();
-					break;
-				case MAPA:
-					if (myFleet != null)
-						game.printMyBoard(false, true);
-					break;
-                case RAJADA:
-                    if (game != null) {
-
-                        StopWatch stopWatch = StopWatch.createStarted();
-
-                        game.readEnemyFire(in);
-
-                        stopWatch.stop();
-
-                        saveLastMove(database, gameId, game);
-
-                        double tempoSegundos = stopWatch.getTime() / 1000.0;
-
-                        System.out.printf(
-                                "Tempo gasto nesta jogada: %.2f segundos%n",
-                                tempoSegundos
-                        );
-
-                        myFleet.printStatus();
-                        game.printMyBoard(true, false);
-
-                        if (game.getRemainingShips() == 0) {
-							endGameFleetSunk(game, database, gameId);
-						}
-                    }
-                    break;
-				case SIMULA:
-					if (game != null) {
-						while (game.getRemainingShips() > 0){
-							game.randomEnemyFire();
-							saveLastMove(database, gameId, game);
-							myFleet.printStatus();
-							game.printMyBoard(true, false);
-							try {
-								Thread.sleep(SIMULATION_DELAY_MS);
-							} catch (InterruptedException e) {
-								Thread.currentThread().interrupt(); // Best practice: restore interrupt status
-							}
-						}
-
-						if (game.getRemainingShips() == 0) {
-							endGameFleetSunk(game, database, gameId);
-						}
-					}
-					break;
-				case TIROS:
+				case RAJADA:
 					if (game != null)
-						game.printMyBoard(true, true);
+						playRound(in, game, myFleet, database, gameId);
 					break;
-				case HISTORICO:
-					new HistoryMenu(database, in).show();
+				case SIMULA:
+					if (game != null)
+						simulate(game, myFleet, database, gameId);
 					break;
-				case SCOREBOARD:
-					new Scoreboard(database).show();
-					break;
+				default:
+					showMenuCommand(command, in, game, myFleet, database);
+			}
+		}
+		finishAbandonedGame(game, database, gameId);
+		System.out.println(GOODBYE_MESSAGE);
+	}
+
+	private static String readCommand(Scanner in) {
+		System.out.print("> ");
+		return in.next();
+	}
+
+	private static void showMenuCommand(String command, Scanner in, IGame game, IFleet myFleet,
+	                                    MoveDatabase database) {
+		switch (command) {
+			case STATUS:
+				if (myFleet != null)
+					myFleet.printStatus();
+				break;
+			case MAPA:
+				if (myFleet != null)
+					game.printMyBoard(false, true);
+				break;
+			case TIROS:
+				if (game != null)
+					game.printMyBoard(true, true);
+				break;
+			case HISTORICO:
+				new HistoryMenu(database, in).show();
+				break;
+			case SCOREBOARD:
+				new Scoreboard(database).show();
+				break;
                 case AJUDA:
                     menuHelp();
                     break;
-				default:
-					System.out.println("Que comando é esse??? Repete ...");
-			}
-			System.out.print("> ");
-			command = in.next();
+			default:
+				System.out.println("Que comando é esse??? Repete ...");
 		}
+	}
+
+	private static void finishAbandonedGame(IGame game, MoveDatabase database, long gameId) {
 		if (game != null)
 			database.finishGame(gameId, game.getAlienMoves().size(), MoveDatabase.RESULT_QUIT);
-		System.out.println(GOODBYE_MESSAGE);
+	}
+
+	private static void playRound(Scanner in, IGame game, IFleet fleet, MoveDatabase database, long gameId) {
+		StopWatch stopWatch = StopWatch.createStarted();
+		game.readEnemyFire(in);
+		stopWatch.stop();
+		saveLastMove(database, gameId, game);
+		double elapsedSeconds = stopWatch.getTime() / 1000.0;
+		System.out.printf("Tempo gasto nesta jogada: %.2f segundos%n", elapsedSeconds);
+		fleet.printStatus();
+		game.printMyBoard(true, false);
+		if (game.getRemainingShips() == 0)
+			endGameFleetSunk(game, database, gameId);
+	}
+
+	private static void simulate(IGame game, IFleet fleet, MoveDatabase database, long gameId) {
+		while (game.getRemainingShips() > 0) {
+			game.randomEnemyFire();
+			saveLastMove(database, gameId, game);
+			fleet.printStatus();
+			game.printMyBoard(true, false);
+			try {
+				Thread.sleep(SIMULATION_DELAY_MS);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+			}
+		}
+		if (game.getRemainingShips() == 0)
+			endGameFleetSunk(game, database, gameId);
 	}
 
 	private static void endGameFleetSunk(IGame game, MoveDatabase database, long gameId) {
