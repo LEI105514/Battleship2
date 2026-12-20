@@ -21,9 +21,9 @@ jobs:
           fetch-depth: 0
 
       - uses: JetBrains/qodana-action@v2026.2
-        env:
-          QODANA_TOKEN: ${{ secrets.QODANA_TOKEN }}
+        # The Community linter runs locally; a Cloud token is not required.
         with:
           args: --config qodana-105514.yaml
           use-annotations: true
           post-pr-comment: true
+          upload-result: true
