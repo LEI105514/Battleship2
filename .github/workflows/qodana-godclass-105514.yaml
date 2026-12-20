@@ -20,9 +20,14 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
 
+      # Maven targets Java 21. Do not reuse the developer's locally named SDK.
+      - name: Use Maven JDK in the analysis workspace
+        run: sed -i '/<component name="ProjectRootManager" /d' .idea/misc.xml
+
       - uses: JetBrains/qodana-action@v2026.2
         # The Community linter runs locally; a Cloud token is not required.
         with:
+          pr-mode: false
           args: --config qodana-105514.yaml
           use-annotations: true
           post-pr-comment: true
