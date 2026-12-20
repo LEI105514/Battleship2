@@ -44,7 +44,18 @@ jobs:
 
       # 2. Verificar dependências
       - name: 2 - Verificar dependências
-        run: mvn -B dependency:resolve dependency:resolve-plugins
+        shell: bash
+        run: |
+          plugin=org.apache.maven.plugins:maven-dependency-plugin:3.7.0
+          for attempt in 1 2 3; do
+            if mvn -B -U "$plugin:resolve" "$plugin:resolve-plugins"; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep "$((5 * attempt))"
+            fi
+          done
+          exit 1
 
       # 3. Compilar o projeto
       - name: 3 - Compilar o projeto
