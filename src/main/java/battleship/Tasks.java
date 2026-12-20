@@ -48,10 +48,8 @@ public class Tasks {
 		long gameId = -1;
 		menuHelp();
 
-		System.out.print("> ");
 		Scanner in = new Scanner(System.in);
-		String command = in.next();
-		while (!command.equals(DESISTIR)) {
+		for (String command = readCommand(in); !command.equals(DESISTIR); command = readCommand(in)) {
 
 			switch (command) {
 				case GERAFROTA:
@@ -73,11 +71,14 @@ public class Tasks {
 				default:
 					showMenuCommand(command, in, game, myFleet, database);
 			}
-			System.out.print("> ");
-			command = in.next();
 		}
 		finishAbandonedGame(game, database, gameId);
 		System.out.println(GOODBYE_MESSAGE);
+	}
+
+	private static String readCommand(Scanner in) {
+		System.out.print("> ");
+		return in.next();
 	}
 
 	private static void showMenuCommand(String command, Scanner in, IGame game, IFleet myFleet,
