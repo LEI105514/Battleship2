@@ -34,7 +34,7 @@ jobs:
           # Same inspections and JDK on both snapshots. The reference scan only
           # records existing findings; enforcement is in the next step.
           sed '/^failureConditions:/,$d' qodana-105514.yaml > "$baseline_src/qodana.yaml"
-          sed -i '/<component name="ProjectRootManager" /d' "$baseline_src/.idea/misc.xml" .idea/misc.xml
+          sed -i '/<component name="ProjectRootManager" /d' "$baseline_src/.idea/misc.xml"
           docker run --rm \
             -v "$baseline_src:/data/project" \
             -v "$baseline_out:/data/results" \
@@ -42,11 +42,29 @@ jobs:
           test -s "$baseline_out/qodana.sarif.json"
           cp "$baseline_out/qodana.sarif.json" .qodana/godclass-reference.sarif.json
 
-      - uses: JetBrains/qodana-action@v2026.2
-        # The Community linter runs locally; a Cloud token is not required.
+      - name: Enforce the God Class gate on the exact commit
+        run: |
+          set -euo pipefail
+          head_src="$RUNNER_TEMP/godclass-head-src"
+          head_out="$RUNNER_TEMP/godclass-head-results"
+          mkdir -p "$head_src" "$head_out"
+          git archive HEAD | tar -x -C "$head_src"
+          cp qodana-105514.yaml "$head_src/qodana.yaml"
+          cp .qodana/godclass-reference.sarif.json "$head_src/.qodana/godclass-reference.sarif.json"
+          sed -i '/<component name="ProjectRootManager" /d' "$head_src/.idea/misc.xml"
+          docker run --rm \
+            -v "$head_src:/data/project" \
+            -v "$head_out:/data/results" \
+            jetbrains/qodana-jvm-community:2026.2 \
+            --baseline .qodana/godclass-reference.sarif.json
+          test -s "$head_out/qodana.sarif.json"
+
+      - name: Upload the Qodana class reports
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          pr-mode: false
-          args: --config qodana-105514.yaml --baseline .qodana/godclass-reference.sarif.json
-          use-annotations: true
-          post-pr-comment: true
-          upload-result: true
+          name: qodana-god-class-reports
+          path: |
+            ${{ runner.temp }}/godclass-baseline-results/qodana.sarif.json
+            ${{ runner.temp }}/godclass-head-results/qodana.sarif.json
+          if-no-files-found: warn
